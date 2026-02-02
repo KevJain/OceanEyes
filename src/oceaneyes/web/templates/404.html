@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+
+{% block title %}Not Found - OceanEyes{% endblock %}
+
+{% block content %}
+<div class="error-page">
+    <h1>404</h1>
+    <p>Session not found.</p>
+    <a href="{{ url_for('main.session_list') }}" class="btn btn-primary">Back to Sessions</a>
+</div>
+{% endblock %}

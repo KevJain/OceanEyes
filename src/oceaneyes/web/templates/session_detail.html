@@ -1,0 +1,386 @@
+{% extends "base.html" %}
+
+{% block title %}{{ session.name }} - OceanEyes{% endblock %}
+
+{% block content %}
+<div class="session-header">
+    <h1>{{ session.name }}</h1>
+    <div class="session-actions">
+        <a href="{{ url_for('main.export_session', session_id=session.id, fmt='csv') }}" class="btn btn-secondary">Export CSV</a>
+        <a href="{{ url_for('main.export_session', session_id=session.id, fmt='json') }}" class="btn btn-secondary">Export JSON</a>
+        <a href="{{ url_for('main.session_list') }}" class="btn btn-primary">Back to List</a>
+    </div>
+</div>
+
+<div class="panels">
+    <div class="panel metadata-panel">
+        <h2>Session Info</h2>
+        <dl>
+            <dt>Start Time</dt>
+            <dd>{{ session.date }}</dd>
+            <dt>Duration</dt>
+            <dd>{{ session.duration }}</dd>
+            <dt>Total Impulses</dt>
+            <dd>{{ session.impulses }}</dd>
+        </dl>
+    </div>
+
+    <div class="panel stats-panel">
+        <h2>Statistics</h2>
+        <dl>
+            <dt>Average RPM</dt>
+            <dd>{{ stats.avg_rpm }}</dd>
+            <dt>Peak RPM</dt>
+            <dd>{{ stats.peak_rpm }}</dd>
+        </dl>
+    </div>
+</div>
+
+<div class="chart-controls panel">
+    <h2>Chart Settings</h2>
+    <div class="controls-grid">
+        <div class="control-group">
+            <label for="filter-select">Filter:</label>
+            <select id="filter-select">
+                <option value="none">None (Raw Data)</option>
+                <option value="median">Median Filter</option>
+                <option value="weighted_median">Weighted Median Filter</option>
+                <option value="kalman">Kalman Filter</option>
+                <option value="unscented_kalman">Unscented Kalman Filter</option>
+                <option value="savitzky_golay">Savitzky-Golay Filter</option>
+            </select>
+        </div>
+
+        <div class="control-group">
+            <label for="x-axis-select">X-Axis:</label>
+            <select id="x-axis-select">
+                <option value="impulse_number">Impulse Number</option>
+                <option value="elapsed_time">Elapsed Time (s)</option>
+            </select>
+        </div>
+
+        <div class="control-group">
+            <label for="window-size">Window Size:</label>
+            <input type="number" id="window-size" value="5" min="3" max="51" step="2">
+        </div>
+
+        <div class="control-group">
+            <label for="regression-window">Regression Window:</label>
+            <input type="number" id="regression-window" value="5" min="3" max="51" step="2">
+        </div>
+    </div>
+
+    <div class="controls-grid kalman-controls" id="kalman-controls" style="display: none;">
+        <div class="control-group">
+            <label for="kalman-q">Process Noise (Q):</label>
+            <input type="number" id="kalman-q" value="0.001" min="0.0001" max="1" step="0.001">
+        </div>
+
+        <div class="control-group">
+            <label for="kalman-r">Measurement Noise (R):</label>
+            <input type="number" id="kalman-r" value="0.1" min="0.01" max="10" step="0.01">
+        </div>
+    </div>
+
+    <div class="controls-grid savgol-controls" id="savgol-controls" style="display: none;">
+        <div class="control-group">
+            <label for="poly-order">Polynomial Order:</label>
+            <input type="number" id="poly-order" value="2" min="1" max="5">
+        </div>
+    </div>
+
+    <div class="update-button-container">
+        <button id="update-charts-btn" class="btn btn-primary">Update Charts</button>
+        <span id="validation-error" class="validation-error"></span>
+    </div>
+</div>
+
+<div class="charts-section">
+    <div class="chart-container full-width">
+        <h2 id="rpm-chart-title">RPM</h2>
+        <div id="rpm-chart"></div>
+    </div>
+
+    <div class="chart-container full-width">
+        <h2 id="torque-chart-title">Torque</h2>
+        <div id="torque-chart"></div>
+    </div>
+
+    <div class="chart-container full-width">
+        <h2 id="impulse-time-chart-title">Impulse Time</h2>
+        <div id="impulse-time-chart"></div>
+    </div>
+</div>
+
+<div class="create-subsession-section">
+    <h2>
+        <button class="collapsible" onclick="toggleSubsession()">Create New Session from Impulse Range</button>
+    </h2>
+    <div id="subsession-container" class="collapsed">
+        <p class="subsession-help">Select a range of impulses to create a new analysis session. The new session will keep the original timestamp but reset impulse counts starting at 1.</p>
+        <form action="{{ url_for('main.create_subsession', session_id=session.id) }}" method="POST" class="subsession-form">
+            <div class="form-group">
+                <label for="subsession-name">New Session Name:</label>
+                <input type="text" id="subsession-name" name="name" required maxlength="100" pattern="[a-zA-Z0-9 _-]+" placeholder="Enter a name for the new session">
+            </div>
+            <div class="form-row">
+                <div class="form-group">
+                    <label for="start-impulse">Start Impulse:</label>
+                    <input type="number" id="start-impulse" name="start_impulse" required min="1" max="{{ session.impulses }}" value="1">
+                </div>
+                <div class="form-group">
+                    <label for="end-impulse">End Impulse:</label>
+                    <input type="number" id="end-impulse" name="end_impulse" required min="1" max="{{ session.impulses }}" value="{{ session.impulses }}">
+                </div>
+            </div>
+            <div class="form-group">
+                <span id="impulse-range-info">Selected range: <span id="selected-count">{{ session.impulses }}</span> impulses</span>
+            </div>
+            <button type="submit" class="btn btn-primary">Create New Session</button>
+        </form>
+    </div>
+</div>
+
+<div class="raw-data-section">
+    <h2>
+        <button class="collapsible" onclick="toggleRawData()">Raw Data</button>
+    </h2>
+    <div id="raw-data-container" class="collapsed">
+        <table class="raw-data-table" id="impulses-table">
+            <thead>
+                <tr>
+                    <th>Index</th>
+                    <th>Impulse (us)</th>
+                    <th>Cumulative Time (us)</th>
+                </tr>
+            </thead>
+            <tbody id="impulses-body">
+            </tbody>
+        </table>
+        <div class="pagination" id="pagination"></div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    const sessionId = {{ session.id }};
+    let currentPage = 1;
+
+    // Get control elements
+    const filterSelect = document.getElementById('filter-select');
+    const xAxisSelect = document.getElementById('x-axis-select');
+    const windowSizeInput = document.getElementById('window-size');
+    const regressionWindowInput = document.getElementById('regression-window');
+    const kalmanQInput = document.getElementById('kalman-q');
+    const kalmanRInput = document.getElementById('kalman-r');
+    const polyOrderInput = document.getElementById('poly-order');
+    const kalmanControls = document.getElementById('kalman-controls');
+    const savgolControls = document.getElementById('savgol-controls');
+
+    const updateBtn = document.getElementById('update-charts-btn');
+    const validationError = document.getElementById('validation-error');
+
+    // Show/hide filter-specific controls (without auto-updating charts)
+    filterSelect.addEventListener('change', () => {
+        const filter = filterSelect.value;
+        kalmanControls.style.display = (filter === 'kalman' || filter === 'unscented_kalman') ? 'grid' : 'none';
+        savgolControls.style.display = (filter === 'savitzky_golay') ? 'grid' : 'none';
+    });
+
+    // Validate inputs and return error message or null if valid
+    function validateInputs() {
+        const windowSize = parseInt(windowSizeInput.value);
+        const regressionWindow = parseInt(regressionWindowInput.value);
+        const kalmanQ = parseFloat(kalmanQInput.value);
+        const kalmanR = parseFloat(kalmanRInput.value);
+        const polyOrder = parseInt(polyOrderInput.value);
+        const filter = filterSelect.value;
+
+        // Window size validation
+        if (isNaN(windowSize) || windowSize < 3 || windowSize > 51) {
+            return 'Window size must be between 3 and 51';
+        }
+        if (windowSize % 2 === 0) {
+            return 'Window size must be odd';
+        }
+
+        // Regression window validation
+        if (isNaN(regressionWindow) || regressionWindow < 3 || regressionWindow > 51) {
+            return 'Regression window must be between 3 and 51';
+        }
+        if (regressionWindow % 2 === 0) {
+            return 'Regression window must be odd';
+        }
+
+        // Kalman filter validation
+        if (filter === 'kalman' || filter === 'unscented_kalman') {
+            if (isNaN(kalmanQ) || kalmanQ <= 0 || kalmanQ > 1) {
+                return 'Process Noise (Q) must be between 0 and 1';
+            }
+            if (isNaN(kalmanR) || kalmanR <= 0 || kalmanR > 10) {
+                return 'Measurement Noise (R) must be between 0 and 10';
+            }
+        }
+
+        // Savitzky-Golay validation
+        if (filter === 'savitzky_golay') {
+            if (isNaN(polyOrder) || polyOrder < 1 || polyOrder > 5) {
+                return 'Polynomial order must be between 1 and 5';
+            }
+            if (polyOrder >= windowSize) {
+                return 'Polynomial order must be less than window size';
+            }
+        }
+
+        return null;
+    }
+
+    // Update button click handler
+    updateBtn.addEventListener('click', () => {
+        const error = validateInputs();
+        if (error) {
+            validationError.textContent = error;
+            return;
+        }
+        validationError.textContent = '';
+        loadChartData();
+    });
+
+    async function loadChartData() {
+        const filter = filterSelect.value;
+        const xAxis = xAxisSelect.value;
+        const windowSize = windowSizeInput.value;
+        const regressionWindow = regressionWindowInput.value;
+        const kalmanQ = kalmanQInput.value;
+        const kalmanR = kalmanRInput.value;
+        const polyOrder = polyOrderInput.value;
+
+        const params = new URLSearchParams({
+            filter: filter,
+            x_axis: xAxis,
+            window_size: windowSize,
+            regression_window: regressionWindow,
+            kalman_q: kalmanQ,
+            kalman_r: kalmanR,
+            poly_order: polyOrder
+        });
+
+        const response = await fetch(`/api/session/${sessionId}/chart-data?${params}`);
+        const data = await response.json();
+
+        const xLabel = data.x_label;
+
+        // RPM chart - Green
+        Plotly.newPlot('rpm-chart', [{
+            x: data.x_values,
+            y: data.rpm.values,
+            type: 'scatter',
+            mode: 'lines',
+            name: 'RPM',
+            line: { color: 'rgb(28, 70, 26)' }
+        }], {
+            xaxis: { title: xLabel },
+            yaxis: { title: 'RPM' },
+            margin: { t: 20 }
+        }, { responsive: true });
+
+        // Torque chart - Red
+        Plotly.newPlot('torque-chart', [{
+            x: data.x_values,
+            y: data.torque.values,
+            type: 'scatter',
+            mode: 'lines',
+            name: 'Torque',
+            line: { color: 'rgb(155, 45, 42)' }
+        }], {
+            xaxis: { title: xLabel },
+            yaxis: { title: 'Torque (N·m)' },
+            margin: { t: 20 }
+        }, { responsive: true });
+
+        // Impulse time chart - Yellow
+        Plotly.newPlot('impulse-time-chart', [{
+            x: data.x_values,
+            y: data.impulse_time.values,
+            type: 'scatter',
+            mode: 'lines',
+            name: 'Impulse Time',
+            line: { color: 'rgb(230, 180, 64)' }
+        }], {
+            xaxis: { title: xLabel },
+            yaxis: { title: 'Impulse Time (μs)' },
+            margin: { t: 20 }
+        }, { responsive: true });
+    }
+
+    async function loadImpulses(page) {
+        currentPage = page;
+        const response = await fetch(`/api/session/${sessionId}/impulses?page=${page}`);
+        const data = await response.json();
+
+        const tbody = document.getElementById('impulses-body');
+        tbody.innerHTML = data.impulses.map(imp => `
+            <tr>
+                <td>${imp.index}</td>
+                <td>${imp.impulse_us.toLocaleString()}</td>
+                <td>${imp.cumulative_time_us.toLocaleString()}</td>
+            </tr>
+        `).join('');
+
+        const pagination = document.getElementById('pagination');
+        let paginationHtml = '';
+        if (data.page > 1) {
+            paginationHtml += `<button onclick="loadImpulses(${data.page - 1})">Previous</button>`;
+        }
+        paginationHtml += `<span>Page ${data.page} of ${data.total_pages}</span>`;
+        if (data.page < data.total_pages) {
+            paginationHtml += `<button onclick="loadImpulses(${data.page + 1})">Next</button>`;
+        }
+        pagination.innerHTML = paginationHtml;
+    }
+
+    function toggleRawData() {
+        const container = document.getElementById('raw-data-container');
+        const btn = container.parentElement.querySelector('.collapsible');
+        container.classList.toggle('collapsed');
+
+        if (container.classList.contains('collapsed')) {
+            btn.textContent = 'Raw Data';
+        } else {
+            btn.textContent = 'Raw Data (click to hide)';
+            if (document.getElementById('impulses-body').children.length === 0) {
+                loadImpulses(1);
+            }
+        }
+    }
+
+    function toggleSubsession() {
+        const container = document.getElementById('subsession-container');
+        const btn = container.parentElement.querySelector('.collapsible');
+        container.classList.toggle('collapsed');
+
+        if (container.classList.contains('collapsed')) {
+            btn.textContent = 'Create New Session from Impulse Range';
+        } else {
+            btn.textContent = 'Create New Session from Impulse Range (click to hide)';
+        }
+    }
+
+    function updateImpulseCount() {
+        const startInput = document.getElementById('start-impulse');
+        const endInput = document.getElementById('end-impulse');
+        const countSpan = document.getElementById('selected-count');
+
+        const start = parseInt(startInput.value) || 1;
+        const end = parseInt(endInput.value) || {{ session.impulses }};
+        const count = Math.max(0, end - start + 1);
+        countSpan.textContent = count;
+    }
+
+    document.getElementById('start-impulse').addEventListener('input', updateImpulseCount);
+    document.getElementById('end-impulse').addEventListener('input', updateImpulseCount);
+
+    loadChartData();
+</script>
+{% endblock %}

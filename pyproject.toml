@@ -1,0 +1,22 @@
+[project]
+name = "oceaneyes"
+version = "0.1.0"
+description = "Fitness data capture and analysis for ergometers"
+requires-python = ">=3.10"
+dependencies = [
+    "bleak>=0.21.0",
+    "flask>=3.0.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0.0"]
+
+[project.scripts]
+oceaneyes = "oceaneyes.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/oceaneyes"]
